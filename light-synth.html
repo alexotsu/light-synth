@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Light Rig — turn your toy into a synth</title>
+<style>
+  /* ---- Tokens: "patch-cable workbench" ---------------------------------
+     Palette: graphite panel, warm birch accent (the toy's plywood),
+     hazard-tape amber, signal colors keyed to the light dots.
+  --------------------------------------------------------------------- */
+  :root{
+    --panel:#16181d;        /* deep graphite */
+    --panel-2:#1f232b;      /* raised module */
+    --line:#2c313b;         /* hairline */
+    --birch:#d9b878;        /* the toy's wood */
+    --amber:#f2c200;        /* hazard tape */
+    --ink:#e8e6df;          /* primary text */
+    --ink-dim:#8a8f99;      /* labels */
+    --live:#34d399;         /* armed / live */
+    --rec:#ff4d4d;          /* recording */
+    --shadow:0 1px 0 rgba(255,255,255,.04), 0 12px 30px -12px rgba(0,0,0,.7);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:
+      radial-gradient(1200px 600px at 80% -10%, #20242d 0%, transparent 60%),
+      var(--panel);
+    color:var(--ink);
+    font-family:"DM Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    -webkit-font-smoothing:antialiased;
+    padding:20px;
+  }
+  .wrap{max-width:1180px;margin:0 auto}
+
+  header{display:flex;align-items:center;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+  .badge{
+    font-weight:700;letter-spacing:.14em;font-size:13px;color:#0c0d10;
+    background:repeating-linear-gradient(135deg,var(--amber) 0 14px,#111 14px 28px);
+    padding:8px 14px;border-radius:6px;position:relative;
+    box-shadow:inset 0 0 0 2px rgba(0,0,0,.25);
+  }
+  .badge span{background:var(--amber);padding:2px 8px;border-radius:3px}
+  h1{font-family:"Space Grotesk",system-ui,sans-serif;font-size:clamp(22px,3.4vw,34px);
+     margin:0;letter-spacing:-.01em;font-weight:600}
+  .sub{color:var(--ink-dim);font-size:13px;margin:2px 0 0}
+
+  .grid{display:grid;grid-template-columns:1.15fr .85fr;gap:18px}
+  @media (max-width:900px){.grid{grid-template-columns:1fr}}
+
+  .module{
+    background:linear-gradient(180deg,var(--panel-2),#191c22);
+    border:1px solid var(--line);border-radius:14px;padding:16px;
+    box-shadow:var(--shadow);
+  }
+  .module h2{font-family:"Space Grotesk",system-ui,sans-serif;font-size:12px;
+    letter-spacing:.18em;text-transform:uppercase;color:var(--ink-dim);
+    margin:0 0 12px;font-weight:600}
+
+  /* ---- camera stage ---- */
+  .stage{position:relative;border-radius:10px;overflow:hidden;background:#000;
+    aspect-ratio:3/4;border:1px solid var(--line)}
+  video,canvas.feed{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+    transform:scaleX(-1)}
+  canvas.overlay{position:absolute;inset:0;width:100%;height:100%}
+  .stage.empty::after{
+    content:"Camera off — point it at your light board";
+    position:absolute;inset:0;display:grid;place-items:center;
+    color:var(--ink-dim);font-size:13px;text-align:center;padding:20px}
+
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+  button{
+    font-family:inherit;font-size:13px;color:var(--ink);cursor:pointer;
+    background:var(--panel);border:1px solid var(--line);border-radius:8px;
+    padding:9px 13px;transition:.12s;
+  }
+  button:hover{border-color:#3b414d;background:#23272f}
+  button:active{transform:translateY(1px)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:var(--amber);color:#0c0d10;border-color:transparent;font-weight:700}
+  button.primary:hover{filter:brightness(1.06)}
+  button.rec[data-on="true"]{background:var(--rec);border-color:transparent;color:#fff;
+    animation:pulse 1s infinite}
+  @keyframes pulse{50%{filter:brightness(.78)}}
+  button:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+
+  .hint{color:var(--ink-dim);font-size:12px;line-height:1.5;margin:10px 0 0}
+  .hint code{background:#0e1014;border:1px solid var(--line);border-radius:4px;
+    padding:1px 6px;color:var(--birch);font-size:11px}
+
+  /* ---- pads list ---- */
+  .pads{display:flex;flex-direction:column;gap:10px;max-height:none}
+  .pad{
+    display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+    transition:.08s;position:relative;overflow:hidden;
+  }
+  .pad .dot{width:34px;height:34px;border-radius:50%;
+    box-shadow:inset 0 0 0 2px rgba(255,255,255,.15);transition:.06s}
+  .pad.armed{border-color:#3b414d}
+  .pad.hit{transform:scale(1.005)}
+  .pad.hit .dot{box-shadow:0 0 0 3px rgba(255,255,255,.25),0 0 24px var(--glow)}
+  .pad .meta{min-width:0}
+  .pad .name{font-size:13px}
+  .pad select{font-family:inherit;font-size:12px;background:#0e1014;color:var(--ink);
+    border:1px solid var(--line);border-radius:6px;padding:5px 6px;margin-top:5px;width:100%}
+  .pad .lvl{height:4px;border-radius:3px;background:#0e1014;margin-top:7px;overflow:hidden}
+  .pad .lvl i{display:block;height:100%;width:0;background:var(--glow);transition:width .05s linear}
+  .pad .x{color:var(--ink-dim);border:none;background:transparent;font-size:16px;padding:4px 8px}
+  .pad .x:hover{color:var(--rec)}
+
+  .calib-note{font-size:12px;color:var(--ink-dim);margin-top:6px}
+  .empty-pads{color:var(--ink-dim);font-size:13px;text-align:center;padding:24px 8px;
+    border:1px dashed var(--line);border-radius:10px}
+
+  /* ---- looper ---- */
+  .transport{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .timer{font-family:"Space Grotesk",sans-serif;font-size:20px;color:var(--ink);min-width:64px}
+  .loopbar{height:6px;background:#0e1014;border-radius:4px;overflow:hidden;margin-top:12px;
+    border:1px solid var(--line)}
+  .loopbar i{display:block;height:100%;width:0;background:var(--live)}
+  .events{font-size:12px;color:var(--ink-dim);margin-top:8px}
+
+  label.inl{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-dim)}
+  input[type=range]{accent-color:var(--amber)}
+  .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{border:none;border-radius:0;border-right:1px solid var(--line)}
+  .seg button:last-child{border-right:none}
+  .seg button[aria-pressed=true]{background:var(--birch);color:#0c0d10}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="badge">⚡ <span>POWER</span></div>
+    <div>
+      <h1>Light Rig</h1>
+      <p class="sub">Your toy's lights, watched through the camera, played as drum &amp; synth pads.</p>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- LEFT: camera + setup -->
+    <section class="module">
+      <h2>Camera</h2>
+      <div class="stage empty" id="stage">
+        <video id="video" playsinline muted></video>
+        <canvas class="overlay" id="overlay"></canvas>
+      </div>
+      <div class="row">
+        <button class="primary" id="startCam">Start camera</button>
+        <button id="addMode" disabled aria-pressed="false">+ Add light</button>
+        <button id="clearPads" disabled>Clear lights</button>
+        <label class="inl" style="margin-left:auto">
+          sensitivity
+          <input type="range" id="sens" min="6" max="60" value="22">
+        </label>
+      </div>
+      <p class="hint" id="hint">
+        Point the camera at the board, hit <b>Start camera</b>, then <b>+ Add light</b> and
+        click each lit dot on the video. The app learns its color and triggers a pad
+        when that light switches on. Flip your toy's switches to play.
+      </p>
+    </section>
+
+    <!-- RIGHT: pads + looper -->
+    <section class="module">
+      <h2>Pads</h2>
+      <div id="pads" class="pads">
+        <div class="empty-pads" id="emptyPads">No lights mapped yet. Add one from the camera.</div>
+      </div>
+
+      <h2 style="margin-top:20px">Looper</h2>
+      <div class="transport">
+        <button class="rec" id="recBtn" data-on="false" disabled>● Record</button>
+        <button id="playBtn" disabled>▶ Play loop</button>
+        <button id="stopBtn" disabled>■ Stop</button>
+        <button id="clearLoop" disabled>Clear</button>
+        <div class="timer" id="timer">0.0s</div>
+      </div>
+      <div class="loopbar"><i id="loopFill"></i></div>
+      <div class="events" id="events">Loop empty.</div>
+      <div class="row" style="margin-top:12px">
+        <label class="inl">tempo lock
+          <div class="seg" role="group">
+            <button id="qFree" aria-pressed="true">free</button>
+            <button id="q8">1/8</button>
+            <button id="q16">1/16</button>
+          </div>
+        </label>
+        <label class="inl" style="margin-left:auto">bpm
+          <input type="range" id="bpm" min="60" max="160" value="100">
+          <span id="bpmVal">100</span>
+        </label>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+   Light Rig — webcam light detection → Web Audio pads → looper
+   Single file, no deps. Everything runs locally; camera never leaves device.
+   ===================================================================== */
+
+// ---------- Web Audio engine -------------------------------------------------
+const AC = window.AudioContext || window.webkitAudioContext;
+let ac = null;
+let master = null;
+function ensureAudio(){
+  if(ac) return;
+  ac = new AC();
+  master = ac.createGain();
+  master.gain.value = 0.9;
+  master.connect(ac.destination);
+}
+
+// Synthesized voices — no samples needed.
+const VOICES = {
+  kick:   (t)=>{const o=ac.createOscillator(),g=ac.createGain();o.type='sine';
+            o.frequency.setValueAtTime(150,t);o.frequency.exponentialRampToValueAtTime(45,t+.12);
+            g.gain.setValueAtTime(1,t);g.gain.exponentialRampToValueAtTime(.001,t+.32);
+            o.connect(g).connect(master);o.start(t);o.stop(t+.34);},
+  snare:  (t)=>{const n=noiseBuf(),s=ac.createBufferSource();s.buffer=n;
+            const bp=ac.createBiquadFilter();bp.type='highpass';bp.frequency.value=1500;
+            const g=ac.createGain();g.gain.setValueAtTime(.7,t);g.gain.exponentialRampToValueAtTime(.001,t+.18);
+            s.connect(bp).connect(g).connect(master);s.start(t);s.stop(t+.2);},
+  hat:    (t)=>{const s=ac.createBufferSource();s.buffer=noiseBuf();
+            const hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=7000;
+            const g=ac.createGain();g.gain.setValueAtTime(.4,t);g.gain.exponentialRampToValueAtTime(.001,t+.05);
+            s.connect(hp).connect(g).connect(master);s.start(t);s.stop(t+.06);},
+  clap:   (t)=>{for(let i=0;i<3;i++){const s=ac.createBufferSource();s.buffer=noiseBuf();
+            const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=1200;
+            const g=ac.createGain();const dt=t+i*.012;
+            g.gain.setValueAtTime(.5,dt);g.gain.exponentialRampToValueAtTime(.001,dt+.12);
+            s.connect(bp).connect(g).connect(master);s.start(dt);s.stop(dt+.13);}},
+  tom:    (t)=>{const o=ac.createOscillator(),g=ac.createGain();o.type='sine';
+            o.frequency.setValueAtTime(220,t);o.frequency.exponentialRampToValueAtTime(90,t+.25);
+            g.gain.setValueAtTime(.9,t);g.gain.exponentialRampToValueAtTime(.001,t+.3);
+            o.connect(g).connect(master);o.start(t);o.stop(t+.32);},
+  bass:   (t)=>tone(t,'sawtooth',55,.4,1100),
+  pluck:  (t)=>tone(t,'triangle',440,.25,3000),
+  bell:   (t)=>tone(t,'sine',880,.6,6000,true),
+  stab:   (t)=>{[330,415,494].forEach(f=>tone(t,'square',f,.3,2500,false,.18));},
+  blip:   (t)=>tone(t,'square',1200,.12,4000),
+};
+function tone(t,type,freq,dur,cut,detuneShimmer,gain){
+  const o=ac.createOscillator(),g=ac.createGain(),f=ac.createBiquadFilter();
+  o.type=type;o.frequency.value=freq;f.type='lowpass';f.frequency.value=cut;
+  g.gain.setValueAtTime(gain||.6,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+  if(detuneShimmer){o.frequency.setValueAtTime(freq,t);o.frequency.exponentialRampToValueAtTime(freq*1.5,t+dur);}
+  o.connect(f).connect(g).connect(master);o.start(t);o.stop(t+dur+.02);
+}
+let _nb=null;
+function noiseBuf(){
+  if(_nb) return _nb;
+  const len=ac.sampleRate*.4,b=ac.createBuffer(1,len,ac.sampleRate),d=b.getChannelData(0);
+  for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
+  return _nb=b;
+}
+const VOICE_NAMES = Object.keys(VOICES);
+function trigger(voice, when){ ensureAudio(); VOICES[voice]?.(when ?? ac.currentTime); }
+
+// ---------- Camera + detection ----------------------------------------------
+const video   = document.getElementById('video');
+const overlay = document.getElementById('overlay');
+const octx    = overlay.getContext('2d');
+const stage   = document.getElementById('stage');
+let sampler   = document.createElement('canvas');
+let sctx      = sampler.getContext('2d', {willReadFrequently:true});
+let stream    = null, running = false;
+
+let pads = [];          // {id,x,y,color:[r,g,b],voice,on,level,base}
+let addMode = false;
+let nextId = 1;
+let sensitivity = 22;   // brightness delta to count as "on"
+
+const SAMPLE_W = 160;   // downscaled detection resolution
+
+async function startCamera(){
+  // 1) Secure-context / API availability check — the #1 reason this "does nothing".
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    if(location.protocol === 'file:'){
+      setHint('⚠️ Opened as a local file (file://), so the browser blocks the camera. '
+        +'Serve it instead: run <code>python3 -m http.server 8000</code> in the file\'s folder, '
+        +'then open <code>http://localhost:8000/light-synth.html</code>.');
+    }else if(!window.isSecureContext){
+      setHint('⚠️ Camera needs a secure context. Open this over <code>https</code> or <code>localhost</code>.');
+    }else{
+      setHint('⚠️ This browser doesn\'t expose a camera API. Try Chrome, Edge, or Firefox.');
+    }
+    return;
+  }
+
+  setHint('Requesting camera… approve the permission prompt.');
+  // 2) Try rear camera, fall back to any camera, with specific error reporting.
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+  }catch(e){
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+    }catch(err){
+      setHint(cameraErrorMessage(err));
+      return;
+    }
+  }
+
+  try{
+    video.srcObject = stream;
+    await video.play();
+  }catch(err){
+    setHint('Camera stream started but the video failed to play: '+(err.message||err.name)+'.');
+    return;
+  }
+
+  stage.classList.remove('empty');
+  running = true;
+  document.getElementById('addMode').disabled=false;
+  document.getElementById('clearPads').disabled=false;
+  setHint('Camera live. Hit <b>+ Add light</b>, then click a lit dot on the video to map it.');
+  resize();
+  loop();
+}
+
+function cameraErrorMessage(err){
+  const n = err && err.name;
+  if(n==='NotAllowedError' || n==='SecurityError')
+    return '⚠️ Camera permission was denied. Click the camera/lock icon in the address bar, '
+         + 'allow the camera, and press Start again.';
+  if(n==='NotFoundError' || n==='DevicesNotFoundError')
+    return '⚠️ No camera was found. Plug one in (or check it\'s enabled) and try again.';
+  if(n==='NotReadableError' || n==='TrackStartError')
+    return '⚠️ The camera is in use by another app (Zoom, FaceTime, etc.). Close it and retry.';
+  if(n==='OverconstrainedError')
+    return '⚠️ No camera matched the request. Try a different browser or device.';
+  return '⚠️ Could not access the camera: '+(err.message || n || 'unknown error')+'.';
+}
+
+function resize(){
+  const w=video.videoWidth||640, h=video.videoHeight||480;
+  overlay.width=w; overlay.height=h;
+  sampler.width=SAMPLE_W; sampler.height=Math.round(SAMPLE_W*h/w);
+}
+
+function sampleAt(nx, ny){ // nx,ny normalized 0..1 in (mirrored) display space
+  // display is mirrored via CSS scaleX(-1); convert to source x
+  const sx = Math.round((1-nx)*sampler.width);
+  const sy = Math.round(ny*sampler.height);
+  const r = 3, x0=Math.max(0,sx-r), y0=Math.max(0,sy-r);
+  const d = sctx.getImageData(x0,y0,Math.min(r*2,sampler.width-x0),Math.min(r*2,sampler.height-y0)).data;
+  let R=0,G=0,B=0,n=0;
+  for(let i=0;i<d.length;i+=4){R+=d[i];G+=d[i+1];B+=d[i+2];n++;}
+  return [R/n,G/n,B/n];
+}
+const bright = c => 0.299*c[0]+0.587*c[1]+0.114*c[2];
+
+function loop(){
+  if(!running) return;
+  sctx.save();
+  sctx.drawImage(video,0,0,sampler.width,sampler.height);
+  sctx.restore();
+
+  octx.clearRect(0,0,overlay.width,overlay.height);
+  const t = ac ? ac.currentTime : 0;
+
+  for(const p of pads){
+    const c = sampleAt(p.x,p.y);
+    const b = bright(c);
+    // running baseline = the dimmest we've recently seen (the "off" state)
+    if(p.base==null) p.base=b;
+    p.base = Math.min(p.base*1.002, b*0.5+p.base*0.5); // slow follow toward dim
+    if(b < p.base) p.base = b;
+    const delta = b - p.base;
+    p.level = Math.max(0, Math.min(1, delta/120));
+
+    const isOn = delta > sensitivity;
+    if(isOn && !p.on){            // rising edge → fire
+      p.on = true;
+      fire(p);
+    } else if(!isOn && delta < sensitivity*0.6){
+      p.on = false;              // hysteresis so it doesn't chatter
+    }
+    drawMarker(p);
+    updatePadUI(p);
+  }
+  requestAnimationFrame(loop);
+}
+
+function drawMarker(p){
+  const x=(1-p.x)*overlay.width, y=p.y*overlay.height; // mirror back for drawing
+  octx.save();
+  octx.translate(overlay.width,0);octx.scale(-1,1);     // overlay is mirrored via CSS too
+  const dx=p.x*overlay.width;
+  octx.beginPath();octx.arc(dx,y,p.on?20:14,0,7);
+  octx.strokeStyle=p.on?'#fff':'rgba(255,255,255,.55)';
+  octx.lineWidth=p.on?4:2;octx.stroke();
+  octx.fillStyle='rgba(0,0,0,.55)';
+  octx.font='12px monospace';
+  octx.restore();
+  // label drawn unmirrored
+  octx.fillStyle='rgba(0,0,0,.6)';
+  octx.fillRect(x-10,y-30,20,16);
+  octx.fillStyle='#fff';octx.font='11px monospace';octx.textAlign='center';
+  octx.fillText(p.label,x,y-18);
+}
+
+// ---------- pad firing + looper ----------------------------------------------
+let rec = {on:false, t0:0, events:[]};
+let loopData = {events:[], dur:0};
+let playing = false, playStart=0, playTimer=null;
+let quant = 0; // 0 free, else seconds per step
+let bpm = 100;
+
+function fire(p){
+  const now = ac ? ac.currentTime : 0;
+  trigger(p.voice, now);
+  flash(p);
+  if(rec.on){
+    let when = (performance.now()-rec.t0)/1000;
+    rec.events.push({when, voice:p.voice, id:p.id});
+    document.getElementById('events').textContent = rec.events.length+' hits recorded…';
+  }
+}
+function flash(p){
+  const el = document.querySelector(`[data-pad="${p.id}"]`);
+  if(!el) return;
+  el.classList.add('hit'); setTimeout(()=>el.classList.remove('hit'),90);
+}
+
+// recording
+const recBtn=document.getElementById('recBtn'), playBtn=document.getElementById('playBtn'),
+      stopBtn=document.getElementById('stopBtn'), clearLoop=document.getElementById('clearLoop'),
+      timerEl=document.getElementById('timer'), loopFill=document.getElementById('loopFill'),
+      eventsEl=document.getElementById('events');
+
+let timerRAF=null;
+function startRec(){
+  ensureAudio();
+  rec={on:true,t0:performance.now(),events:[]};
+  recBtn.dataset.on='true'; recBtn.textContent='● Stop rec';
+  eventsEl.textContent='Recording — play your lights.';
+  tickTimer();
+}
+function stopRec(){
+  rec.on=false; recBtn.dataset.on='false'; recBtn.textContent='● Record';
+  cancelAnimationFrame(timerRAF);
+  const dur=(performance.now()-rec.t0)/1000;
+  if(rec.events.length){
+    loopData={events:quantize(rec.events), dur:Math.max(dur, lastWhen(rec.events)+0.2)};
+    eventsEl.textContent=`Loop: ${loopData.events.length} hits over ${loopData.dur.toFixed(1)}s.`;
+    playBtn.disabled=false; clearLoop.disabled=false;
+  }else{
+    eventsEl.textContent='Nothing recorded.';
+  }
+}
+function lastWhen(ev){return ev.reduce((m,e)=>Math.max(m,e.when),0);}
+function quantize(ev){
+  if(!quant) return ev.map(e=>({...e}));
+  return ev.map(e=>({...e, when: Math.round(e.when/quant)*quant}));
+}
+function tickTimer(){
+  const s=(performance.now()-rec.t0)/1000; timerEl.textContent=s.toFixed(1)+'s';
+  timerRAF=requestAnimationFrame(tickTimer);
+}
+
+function playLoop(){
+  if(!loopData.events.length) return;
+  ensureAudio(); playing=true; playStart=ac.currentTime;
+  stopBtn.disabled=false; playBtn.disabled=true;
+  scheduleLoop();
+}
+function scheduleLoop(){
+  if(!playing) return;
+  const base=ac.currentTime;
+  for(const e of loopData.events){
+    const p=pads.find(x=>x.id===e.id);
+    const voice=p?p.voice:e.voice;
+    VOICES[voice]?.(base+e.when);
+  }
+  // visual fill
+  const start=performance.now();
+  const animate=()=>{
+    if(!playing) return;
+    const pct=((performance.now()-start)/1000)/loopData.dur;
+    loopFill.style.width=Math.min(100,pct*100)+'%';
+    if(pct<1) requestAnimationFrame(animate);
+  };
+  animate();
+  playTimer=setTimeout(scheduleLoop, loopData.dur*1000);
+}
+function stopLoop(){
+  playing=false; clearTimeout(playTimer); stopBtn.disabled=true;
+  playBtn.disabled=loopData.events.length?false:true; loopFill.style.width='0%';
+}
+
+recBtn.onclick=()=> rec.on?stopRec():startRec();
+playBtn.onclick=playLoop;
+stopBtn.onclick=stopLoop;
+clearLoop.onclick=()=>{loopData={events:[],dur:0};eventsEl.textContent='Loop empty.';
+  playBtn.disabled=true;clearLoop.disabled=true;timerEl.textContent='0.0s';loopFill.style.width='0%';};
+
+// quant + bpm
+function setQuant(mode,btn){
+  document.querySelectorAll('#qFree,#q8,#q16').forEach(b=>b.setAttribute('aria-pressed','false'));
+  btn.setAttribute('aria-pressed','true');
+  const beat=60/bpm;
+  quant = mode==='free'?0 : mode==='8'?beat/2 : beat/4;
+}
+document.getElementById('qFree').onclick=e=>setQuant('free',e.target);
+document.getElementById('q8').onclick=e=>setQuant('8',e.target);
+document.getElementById('q16').onclick=e=>setQuant('16',e.target);
+document.getElementById('bpm').oninput=e=>{bpm=+e.target.value;document.getElementById('bpmVal').textContent=bpm;};
+
+// ---------- adding / mapping pads --------------------------------------------
+const addBtn=document.getElementById('addMode');
+addBtn.onclick=()=>{addMode=!addMode;addBtn.setAttribute('aria-pressed',addMode);
+  addBtn.textContent=addMode?'Click a lit dot…':'+ Add light';
+  stage.style.cursor=addMode?'crosshair':'default';};
+
+overlay.addEventListener('click',ev=>{
+  if(!addMode||!running) return;
+  const r=overlay.getBoundingClientRect();
+  const nx=(ev.clientX-r.left)/r.width;     // normalized in mirrored display
+  const ny=(ev.clientY-r.top)/r.height;
+  const color=sampleAt(nx,ny);
+  const voice=VOICE_NAMES[(pads.length)%VOICE_NAMES.length];
+  const p={id:nextId, label:String(nextId), x:nx,y:ny, color, voice, on:false, level:0, base:null};
+  nextId++; pads.push(p);
+  addPadUI(p);
+  addMode=false;addBtn.setAttribute('aria-pressed',false);
+  addBtn.textContent='+ Add light';stage.style.cursor='default';
+  recBtn.disabled=false;
+  fire(p); // confirm with its sound
+});
+
+document.getElementById('clearPads').onclick=()=>{
+  pads=[]; document.getElementById('pads').innerHTML='';
+  document.getElementById('pads').appendChild(emptyPadsEl());
+  recBtn.disabled=true;
+};
+
+// ---------- pad UI -----------------------------------------------------------
+const padsEl=document.getElementById('pads');
+function emptyPadsEl(){const d=document.createElement('div');d.className='empty-pads';
+  d.id='emptyPads';d.textContent='No lights mapped yet. Add one from the camera.';return d;}
+function rgb(c){return `rgb(${c[0]|0},${c[1]|0},${c[2]|0})`;}
+
+function addPadUI(p){
+  const e=document.getElementById('emptyPads'); if(e) e.remove();
+  const row=document.createElement('div');
+  row.className='pad armed'; row.dataset.pad=p.id;
+  row.style.setProperty('--glow',rgb(p.color));
+  row.innerHTML=`
+    <div class="dot" style="background:${rgb(p.color)}"></div>
+    <div class="meta">
+      <div class="name">Light ${p.label}</div>
+      <select>${VOICE_NAMES.map(v=>`<option ${v===p.voice?'selected':''}>${v}</option>`).join('')}</select>
+      <div class="lvl"><i></i></div>
+    </div>
+    <button class="x" title="remove">✕</button>`;
+  row.querySelector('select').onchange=ev=>{p.voice=ev.target.value;trigger(p.voice);};
+  row.querySelector('.x').onclick=()=>{pads=pads.filter(x=>x.id!==p.id);row.remove();
+    if(!pads.length){padsEl.appendChild(emptyPadsEl());recBtn.disabled=true;}};
+  padsEl.appendChild(row);
+}
+function updatePadUI(p){
+  const row=document.querySelector(`[data-pad="${p.id}"]`); if(!row) return;
+  row.querySelector('.lvl i').style.width=(p.level*100)+'%';
+}
+
+// ---------- misc -------------------------------------------------------------
+document.getElementById('sens').oninput=e=>{sensitivity=+e.target.value;};
+const startCamBtn=document.getElementById('startCam');
+startCamBtn.onclick=async ()=>{
+  ensureAudio();
+  startCamBtn.disabled=true; startCamBtn.textContent='Starting…';
+  await startCamera();
+  if(running){ startCamBtn.textContent='Camera on'; }
+  else { startCamBtn.disabled=false; startCamBtn.textContent='Retry camera'; }
+};
+function setHint(t){document.getElementById('hint').innerHTML=t;}
+video.addEventListener('loadedmetadata',resize);
+window.addEventListener('resize',()=>{if(running)resize();});
+</script>
+</body>
+</html>
