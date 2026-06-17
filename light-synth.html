@@ -61,9 +61,9 @@
   /* ---- camera stage ---- */
   .stage{position:relative;border-radius:10px;overflow:hidden;background:#000;
     aspect-ratio:3/4;border:1px solid var(--line)}
-  video,canvas.feed{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
-    transform:scaleX(-1)}
+  video,canvas.feed{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   canvas.overlay{position:absolute;inset:0;width:100%;height:100%}
+  body.mirror video, body.mirror canvas.overlay{transform:scaleX(-1)}
   .stage.empty::after{
     content:"Camera off — point it at your light board";
     position:absolute;inset:0;display:grid;place-items:center;
@@ -150,6 +150,7 @@
       </div>
       <div class="row">
         <button class="primary" id="startCam">Start camera</button>
+        <button id="flipCam" disabled>⟲ Flip camera</button>
         <button id="addMode" disabled aria-pressed="false">+ Add light</button>
         <button id="clearPads" disabled>Clear lights</button>
         <label class="inl" style="margin-left:auto">
@@ -208,13 +209,28 @@
 const AC = window.AudioContext || window.webkitAudioContext;
 let ac = null;
 let master = null;
+let audioUnlocked = false;
 function ensureAudio(){
-  if(ac) return;
-  ac = new AC();
-  master = ac.createGain();
-  master.gain.value = 0.9;
-  master.connect(ac.destination);
+  if(!ac){
+    ac = new AC();
+    master = ac.createGain();
+    master.gain.value = 0.9;
+    master.connect(ac.destination);
+  }
+  // iOS Safari starts suspended and only resumes inside a user gesture.
+  if(ac.state === 'suspended') ac.resume();
+  // Play a silent buffer once to fully unlock the audio pipeline on iOS.
+  if(!audioUnlocked){
+    const b = ac.createBuffer(1, 1, 22050);
+    const s = ac.createBufferSource();
+    s.buffer = b; s.connect(ac.destination); s.start(0);
+    audioUnlocked = true;
+  }
 }
+// Keep nudging it on any touch/click — Safari can re-suspend.
+['touchend','touchstart','pointerdown','click'].forEach(ev=>{
+  document.addEventListener(ev, ()=>{ if(ac && ac.state==='suspended') ac.resume(); }, {passive:true});
+});
 
 // Synthesized voices — no samples needed.
 const VOICES = {
@@ -275,6 +291,7 @@ let pads = [];          // {id,x,y,color:[r,g,b],voice,on,level,base}
 let addMode = false;
 let nextId = 1;
 let sensitivity = 22;   // brightness delta to count as "on"
+let facing = 'environment'; // 'environment' = rear (for the board), 'user' = front
 
 const SAMPLE_W = 160;   // downscaled detection resolution
 
@@ -293,10 +310,13 @@ async function startCamera(){
     return;
   }
 
+  // stop any existing stream before switching cameras
+  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
+
   setHint('Requesting camera… approve the permission prompt.');
-  // 2) Try rear camera, fall back to any camera, with specific error reporting.
+  // 2) Request the chosen camera, fall back to any camera.
   try{
-    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing}},audio:false});
   }catch(e){
     try{
       stream = await navigator.mediaDevices.getUserMedia({video:true,audio:false});
@@ -314,13 +334,21 @@ async function startCamera(){
     return;
   }
 
+  applyMirror();
   stage.classList.remove('empty');
   running = true;
   document.getElementById('addMode').disabled=false;
   document.getElementById('clearPads').disabled=false;
-  setHint('Camera live. Hit <b>+ Add light</b>, then click a lit dot on the video to map it.');
+  document.getElementById('flipCam').disabled=false;
+  setHint('Camera live. Point the <b>rear</b> camera at the board, hit <b>+ Add light</b>, then tap a lit dot.');
   resize();
   loop();
+}
+
+// Only the front (selfie) camera should be mirrored. Rear camera shows the world as-is.
+function applyMirror(){
+  const mirror = (facing === 'user');
+  document.body.classList.toggle('mirror', mirror);
 }
 
 function cameraErrorMessage(err){
@@ -343,9 +371,8 @@ function resize(){
   sampler.width=SAMPLE_W; sampler.height=Math.round(SAMPLE_W*h/w);
 }
 
-function sampleAt(nx, ny){ // nx,ny normalized 0..1 in (mirrored) display space
-  // display is mirrored via CSS scaleX(-1); convert to source x
-  const sx = Math.round((1-nx)*sampler.width);
+function sampleAt(nx, ny){ // nx,ny normalized 0..1 in SOURCE (video) space
+  const sx = Math.round(nx*sampler.width);
   const sy = Math.round(ny*sampler.height);
   const r = 3, x0=Math.max(0,sx-r), y0=Math.max(0,sy-r);
   const d = sctx.getImageData(x0,y0,Math.min(r*2,sampler.width-x0),Math.min(r*2,sampler.height-y0)).data;
@@ -388,21 +415,20 @@ function loop(){
 }
 
 function drawMarker(p){
-  const x=(1-p.x)*overlay.width, y=p.y*overlay.height; // mirror back for drawing
-  octx.save();
-  octx.translate(overlay.width,0);octx.scale(-1,1);     // overlay is mirrored via CSS too
-  const dx=p.x*overlay.width;
-  octx.beginPath();octx.arc(dx,y,p.on?20:14,0,7);
+function drawMarker(p){
+  const x=p.x*overlay.width, y=p.y*overlay.height; // source space; CSS mirrors the canvas if needed
+  octx.beginPath();octx.arc(x,y,p.on?20:14,0,7);
   octx.strokeStyle=p.on?'#fff':'rgba(255,255,255,.55)';
   octx.lineWidth=p.on?4:2;octx.stroke();
-  octx.fillStyle='rgba(0,0,0,.55)';
-  octx.font='12px monospace';
-  octx.restore();
-  // label drawn unmirrored
+  // label background
   octx.fillStyle='rgba(0,0,0,.6)';
   octx.fillRect(x-10,y-30,20,16);
+  // counter-flip the digit so it reads correctly under a mirrored canvas
+  octx.save();
+  if(facing==='user'){ octx.translate(x,0); octx.scale(-1,1); octx.translate(-x,0); }
   octx.fillStyle='#fff';octx.font='11px monospace';octx.textAlign='center';
   octx.fillText(p.label,x,y-18);
+  octx.restore();
 }
 
 // ---------- pad firing + looper ----------------------------------------------
@@ -521,9 +547,10 @@ addBtn.onclick=()=>{addMode=!addMode;addBtn.setAttribute('aria-pressed',addMode)
 overlay.addEventListener('click',ev=>{
   if(!addMode||!running) return;
   const r=overlay.getBoundingClientRect();
-  const nx=(ev.clientX-r.left)/r.width;     // normalized in mirrored display
+  let nx=(ev.clientX-r.left)/r.width;        // display space
   const ny=(ev.clientY-r.top)/r.height;
-  const color=sampleAt(nx,ny);
+  if(facing==='user') nx = 1-nx;             // un-mirror to source space
+  const color=sampleAt(nx,ny);               // pad coords stored in source space
   const voice=VOICE_NAMES[(pads.length)%VOICE_NAMES.length];
   const p={id:nextId, label:String(nextId), x:nx,y:ny, color, voice, on:false, level:0, base:null};
   nextId++; pads.push(p);
@@ -580,6 +607,11 @@ startCamBtn.onclick=async ()=>{
   else { startCamBtn.disabled=false; startCamBtn.textContent='Retry camera'; }
 };
 function setHint(t){document.getElementById('hint').innerHTML=t;}
+document.getElementById('flipCam').onclick=async ()=>{
+  facing = (facing==='user') ? 'environment' : 'user';
+  // pad coordinates are source-space and stay valid across a flip
+  await startCamera();
+};
 video.addEventListener('loadedmetadata',resize);
 window.addEventListener('resize',()=>{if(running)resize();});
 </script>
